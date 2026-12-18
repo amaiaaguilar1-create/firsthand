@@ -99,7 +99,7 @@ async function startHuman() {
     const s = Math.floor((Date.now() - started) / 1000);
     $('humanTimer').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   }, 250) };
-  const res = await post('/api/human/start');
+  const res = await post('api/human/start');
   human.callId = res.callId;
   $('humanBadge').textContent = `Human caller · ${res.detection.confidence.toFixed(2)}`;
   $('humanBadge').title = res.detection.reasons.join(', ');
@@ -117,7 +117,7 @@ async function say(text) {
   human.busy = true;
   bubble('caller', text);
   const typing = bubble('desk', '…', 'typing');
-  const res = await post('/api/human/reply', { callId: human.callId, text });
+  const res = await post('api/human/reply', { callId: human.callId, text });
   typing.remove();
   bubble('desk', res.reply);
   speak(res.reply);
@@ -151,9 +151,13 @@ function showReceipt(run) {
   const link = (purpose, text) => { const e = evs.find((x) => x.purpose === purpose && x.txUrl); return e ? `<a href="${esc(e.txUrl)}" target="_blank" rel="noopener">${text} ↗</a>` : ''; };
   const settled = deposit?.settledMs ? `${(deposit.settledMs / 1000).toFixed(1)} s` : '–';
   const asset = deposit?.asset === 'MON' ? 'MON (test USDC unavailable)' : 'USDC on Monad';
+  const head = deposit
+    ? `<div><div class="head">Paid</div><div class="sub">${settled} · ${asset} · no card fees</div></div>
+    <div class="amount">$15.00</div>`
+    : `<div><div class="head">Booked</div><div class="sub">No deposit: the owner’s rules let agents book without one</div></div>
+    <div class="amount">$0.00</div>`;
   r.innerHTML = `
-    <div><div class="head">Paid</div><div class="sub">${settled} · ${asset} · no card fees</div></div>
-    <div class="amount">$15.00</div>
+    ${head}
     <div class="links">${link('deposit', 'View on-chain receipt')}${link('hold', 'Hold tx')}${link('refund', 'Refund tx')}</div>
     ${run.simulated ? '<div class="sim">Simulated payment</div>' : ''}`;
   r.hidden = false;
@@ -168,12 +172,12 @@ async function startAgent() {
   $('stream').innerHTML = '';
   $('receipt').hidden = true;
   $('agentBadge').textContent = 'Identifying caller…';
-  const { runId } = await post('/api/agent/start');
+  const { runId } = await post('api/agent/start');
   agentRun = { runId, shown: 0, t0: performance.now() };
   const tick = setInterval(() => { if (agentRun) $('agentTimer').textContent = `${((performance.now() - agentRun.t0) / 1000).toFixed(1)} s`; }, 100);
   let lastLen = -1;
   for (;;) {
-    const run = await fetch(`/api/run/${runId}`).then((r) => r.json());
+    const run = await fetch(`api/run/${runId}`).then((r) => r.json());
     if (run.events.length < lastLen) { $('stream').innerHTML = ''; agentRun.shown = 0; agentRun.t0 = performance.now(); }  // switched to simulation
     lastLen = run.events.length;
     for (const ev of run.events.slice(agentRun.shown)) {
@@ -196,10 +200,10 @@ async function startSales() {
   $('salesBtn').disabled = true;
   const flow = $('spamflow');
   flow.innerHTML = '<span class="chip">GrowthLeads outbound agent calling…</span>';
-  const { runId } = await post('/api/salesbot/start');
+  const { runId } = await post('api/salesbot/start');
   let shown = 0;
   for (;;) {
-    const run = await fetch(`/api/run/${runId}`).then((r) => r.json());
+    const run = await fetch(`api/run/${runId}`).then((r) => r.json());
     for (const ev of run.events.slice(shown)) {
       const chip = document.createElement('span');
       const blocked = /^Blocked/.test(ev.label);
@@ -218,7 +222,7 @@ $('salesBtn').onclick = startSales;
 
 // ---- reset -----------------------------------------------------------------------------
 async function resetDemo() {
-  await post('/api/reset');
+  await post('api/reset');
   if (human?.timer) clearInterval(human.timer);
   human = null;
   if ('speechSynthesis' in window) speechSynthesis.cancel();
@@ -241,7 +245,7 @@ const RULE_LABEL = {
 };
 
 async function loadDashboard() {
-  const d = await fetch('/api/dashboard').then((r) => r.json());
+  const d = await fetch('api/dashboard').then((r) => r.json());
   const k = d.kpis;
   $('kpis').innerHTML = [
     ['h', `${k.humansReached.reached} of ${k.humansReached.total}`, 'Reached Luis'],
@@ -270,15 +274,15 @@ async function loadDashboard() {
 
 $('callbacks').addEventListener('click', async (e) => {
   const id = e.target.dataset?.done;
-  if (id) { await post(`/api/calls/${id}/callback-done`); loadDashboard(); }
+  if (id) { await post(`api/calls/${id}/callback-done`); loadDashboard(); }
 });
 $('rules').addEventListener('change', async (e) => {
   const key = e.target.dataset?.rule;
-  if (key) { await post('/api/rules', { [key]: e.target.checked }); loadDashboard(); }
+  if (key) { await post('api/rules', { [key]: e.target.checked }); loadDashboard(); }
 });
 $('log').addEventListener('change', async (e) => {
   const id = e.target.dataset?.correct;
-  if (id && e.target.value) { await post(`/api/calls/${id}/correct`, { type: e.target.value }); loadDashboard(); }
+  if (id && e.target.value) { await post(`api/calls/${id}/correct`, { type: e.target.value }); loadDashboard(); }
 });
 
 // ---- keyboard shortcuts ----------------------------------------------------------------

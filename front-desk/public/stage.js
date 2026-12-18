@@ -131,6 +131,8 @@
         if (li.dataset.k === 'quote' && ev.json?.offer) li.querySelector('.label').textContent = `Quote sent: ${ev.json.offer.slot}, $${ev.json.offer.diagnostic_fee_usd}`;
         if (li.dataset.k === 'quote' && ev.json?.slot) li.querySelector('.label').textContent = `Quote sent: ${ev.json.slot}, $${ev.json.diagnostic_fee_usd}`;
         if (li.dataset.k === 'book' && ev.json?.booking_id) li.querySelector('.label').textContent = `Booked ${ev.json.slot} · ${ev.json.booking_id}`;
+        if (li.dataset.k === 'hold' && /no hold required/i.test(ev.label)) li.querySelector('.label').textContent = 'No hold: owner’s rules';
+        if (li.dataset.k === 'deposit' && /no deposit required/i.test(ev.label)) li.querySelector('.label').textContent = 'No deposit: owner’s rules';
       }
       const isActive = !ev && !activeSet && !run.done;
       li.classList.toggle('active', isActive);
@@ -157,19 +159,23 @@
       const raw = depEv?.txUrl || deposit?.explorerUrl;
       const url = isTxUrl(raw) ? raw : null;
       const secs = deposit?.settledMs ? (deposit.settledMs / 1000).toFixed(1) : null;
-      f.innerHTML = `
+      if (!deposit) f.innerHTML = `<div class="amount">$0</div><div class="fin-copy"><b>Booked, no deposit</b><span>The owner’s rules let agents book without one</span></div>`;
+      else f.innerHTML = `
         <div class="amount">$15.00</div>
         <div class="fin-copy"><b>Paid${secs ? ` in ${secs} s` : ''}</b>
           <span>${run.simulated ? 'Simulated payment' : 'USDC on Monad · no card fees'}</span>
           ${url && !run.simulated ? `<span class="tx">${esc(url.replace('https://', '').slice(0, 44))}…</span>` : ''}</div>
-        ${url && !run.simulated ? `<img class="qr" src="/api/qr.svg?data=${encodeURIComponent(url)}" alt="QR code linking to the transaction on the Monad explorer">` : ''}`;
+        ${url && !run.simulated ? `<img class="qr" src="api/qr.svg?data=${encodeURIComponent(url)}" alt="QR code linking to the transaction on the Monad explorer">` : ''}`;
       chime('done');
     } else if (flow === 'person') {
       f.innerHTML = `<div class="amount person">Connected</div><div class="fin-copy"><b>Luis is on the line</b><span>${run.source === 'simulated' ? 'Rehearsal' : 'Live call'} · no bot in between</span></div>`;
       chime('done');
     } else {
       const last = run.events[run.events.length - 1];
-      f.innerHTML = `<div class="amount sales">${last ? `${(last.tMs / 1000).toFixed(1)} s` : 'Blocked'}</div><div class="fin-copy"><b>Blocked</b><span>Luis never heard it.</span></div>`;
+      const reached = run.events.some((e) => /^Sales bot reached the owner/.test(e.label));
+      f.innerHTML = reached
+        ? '<div class="amount sales">Through</div><div class="fin-copy"><b>Reached Luis</b><span>The owner’s hold rule is off.</span></div>'
+        : `<div class="amount sales">${last ? `${(last.tMs / 1000).toFixed(1)} s` : 'Blocked'}</div><div class="fin-copy"><b>Blocked</b><span>Luis never heard it.</span></div>`;
     }
     f.hidden = false;
   }
@@ -178,7 +184,7 @@
   async function tick() {
     if (location.hash && location.hash !== '#stage') return;
     try {
-      const latest = await fetch('/api/live').then((r) => r.json());
+      const latest = await fetch('api/live').then((r) => r.json());
       const newest = Object.values(latest).sort((a, b) => num(b) - num(a))[0];
       if (newest && (!current || num(newest) > num(current.id))) {
         current = { id: newest, flow: null, done: new Map(), finale: false };
@@ -187,7 +193,7 @@
         el('sFinale').hidden = true;
       }
       if (current) {
-        const run = await fetch(`/api/run/${current.id}`).then((r) => (r.ok ? r.json() : null));
+        const run = await fetch(`api/run/${current.id}`).then((r) => (r.ok ? r.json() : null));
         if (run) render(run);
         else resetStage();   // the call was cleared by a reset
       }
@@ -197,7 +203,7 @@
   async function tally() {
     if (location.hash && location.hash !== '#stage') return;
     try {
-      const d = await fetch('/api/dashboard').then((r) => r.json());
+      const d = await fetch('api/dashboard').then((r) => r.json());
       const set = (id, v) => { const n = el(id); if (n.textContent !== String(v)) { n.textContent = v; n.classList.remove('bump'); void n.offsetWidth; n.classList.add('bump'); } };
       set('tHumans', d.kpis.humansReached.reached);
       set('tAgents', d.kpis.agentBookings);
@@ -205,7 +211,7 @@
     } catch { /* ignore */ }
   }
 
-  fetch('/api/config').then((r) => r.json()).then((c) => { if (c.phoneNumber) { const d = c.phoneNumber.replace(/\D/g, '').slice(-10); el('lineNumber').textContent = `Call (${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`; } }).catch(() => {});
+  fetch('api/config').then((r) => r.json()).then((c) => { if (c.phoneNumber) { const d = c.phoneNumber.replace(/\D/g, '').slice(-10); el('lineNumber').textContent = `Call (${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`; } }).catch(() => {});
 
   document.addEventListener('pointerdown', unlock);
   document.addEventListener('keydown', async (e) => {
@@ -213,11 +219,11 @@
     if (location.hash && location.hash !== '#stage') return;
     if (e.target.matches('input, textarea, select') || e.metaKey || e.ctrlKey || e.altKey) return;
     const k = e.key.toLowerCase();
-    if (k === 'h') post('/api/phone/simulate');
-    else if (k === 'a') post('/api/agent/start');
-    else if (k === 's') post('/api/salesbot/start');
+    if (k === 'h') post('api/phone/simulate');
+    else if (k === 'a') post('api/agent/start');
+    else if (k === 's') post('api/salesbot/start');
     else if (k === 'm') soundOn = !soundOn;
-    else if (k === 'r') { await post('/api/reset'); resetStage(); tally(); }
+    else if (k === 'r') { await post('api/reset'); resetStage(); tally(); }
   });
 
   resetStage();
