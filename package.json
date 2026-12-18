@@ -9,7 +9,9 @@
     "front-desk": "node --env-file-if-exists=.env front-desk/server.js",
     "caller-agent": "node --env-file-if-exists=.env caller-agent/server.js",
     "wallets": "node caller-agent/wallets.js",
-    "phone": "node --env-file-if-exists=.env front-desk/vapi-setup.js"
+    "phone": "node --env-file-if-exists=.env front-desk/vapi-setup.js",
+    "build:pages": "node pages/build.mjs",
+    "preview:pages": "node pages/build.mjs && node pages/serve.mjs"
   },
   "engines": {
     "node": ">=20"
