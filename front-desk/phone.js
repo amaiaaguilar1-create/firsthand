@@ -1,5 +1,7 @@
-// Real phone line via Vapi. People are transferred straight to the owner; AI agents get the booking
-// fast lane through the same quote/book logic as the MCP connector. Every step is pushed to the live screen.
+// Real phone line via Vapi. People are transferred straight to the owner (PHONE_MODE=transfer) or, on
+// a demo line (the default, see vapi-setup.js), hear a thank-you message and the call ends. AI agents get
+// the booking fast lane through the same quote/book logic as the MCP connector. Every step is pushed to
+// the live screen.
 // The webhook URL carries a secret (VAPI_WEBHOOK_SECRET) that only our saved Vapi assistant knows;
 // without it the endpoint stays off. Caller numbers are masked and transcripts stay off the public
 // screen unless SHOW_TRANSCRIPTS=true.
@@ -8,11 +10,12 @@ const mask = (n) => { const d = String(n || '').replace(/\D/g, ''); return d.len
 export function mountPhone(app, { newRun, emit, hooks, recordHumanCall }) {
   const calls = new Map();   // vapi call id -> run
   const SECRET = process.env.VAPI_WEBHOOK_SECRET;
+  const TRANSFER = (process.env.PHONE_MODE || 'demo').toLowerCase() === 'transfer';
 
   const runFor = (call) => {
     const id = call?.id || 'unknown';
     if (!calls.has(id)) {
-      const run = newRun('phone', { source: 'phone', caller: mask(call?.customer?.number), classification: null });
+      const run = newRun('phone', { source: 'phone', caller: mask(call?.customer?.number), classification: null, ...(TRANSFER ? {} : { humanPath: 'message' }) });
       calls.set(id, run);
       while (calls.size > 200) calls.delete(calls.keys().next().value);
       emit(run, 'in', `Incoming call from ${run.caller}`, { callId: id });
@@ -35,9 +38,10 @@ export function mountPhone(app, { newRun, emit, hooks, recordHumanCall }) {
         try {
           if (name === 'report_caller') {
             run.classification = args.type;
-            const label = { human: 'Person on the line: ringing Luis now', booking_agent: 'AI agent calling to book: fast lane', sales_agent: 'Sales bot: declined, Luis not interrupted' }[args.type] || `Caller type: ${args.type}`;
+            const label = { human: TRANSFER ? 'Person on the line: ringing Luis now' : 'Person on the line', booking_agent: 'AI agent calling to book: fast lane', sales_agent: 'Sales bot: declined, Luis not interrupted' }[args.type] || `Caller type: ${args.type}`;
             emit(run, 'out', label, args, { classification: args.type });
-            if (args.type === 'human') recordHumanCall(run);
+            if (args.type === 'human' && !TRANSFER) emit(run, 'out', 'Playing the thank-you message', null);
+            if (args.type === 'human') recordHumanCall(run, TRANSFER ? 'Transferred live to Luis' : 'Demo line: thank-you message played');
             result = 'noted';
           } else if (name === 'get_quote') {
             const { offer } = await hooks.quote({ ...args, agent_name: args.agent_name || 'AI agent on the phone' });
@@ -63,7 +67,7 @@ export function mountPhone(app, { newRun, emit, hooks, recordHumanCall }) {
     if (m.type === 'status-update') {
       if (m.status === 'in-progress') emit(run, 'out', 'Answered: “Rivera Plumbing, automated assistant, this call may be transcribed.”', { status: m.status });
       if (m.status === 'forwarding') emit(run, 'out', 'Transferring to Luis…', { status: m.status });
-      if (m.status === 'ended') { emit(run, 'out', `Call ended${m.endedReason ? ` (${m.endedReason})` : ''}`, { status: m.status }); run.done = true; }
+      if (m.status === 'ended') { emit(run, 'out', `Call ended${m.endedReason ? ` (${m.endedReason})` : ''}`, { status: m.status }); run.done = true; run.ended = true; }
     } else if (m.type === 'transfer-destination-request' || m.type === 'transfer-update') {
       emit(run, 'out', 'Ringing Luis’s phone…', { type: m.type });
     } else if (m.type === 'transcript' && m.transcriptType === 'final' && process.env.SHOW_TRANSCRIPTS === 'true') {

@@ -335,10 +335,10 @@ const agentHooks = {
 mountMcp(app, agentHooks);
 mountPhone(app, {
   newRun, emit, hooks: agentHooks,
-  recordHumanCall: (run) => {
+  recordHumanCall: (run, outcome = 'Transferred live to Luis') => {
     if (run.logged) return;
     run.logged = true;
-    pushCall({ id: newId('c'), time: clock(), caller: `Phone · ${run.caller}`, type: 'human', outcome: 'Transferred live to Luis', humanReached: true, live: true });
+    pushCall({ id: newId('c'), time: clock(), caller: `Phone · ${run.caller}`, type: 'human', outcome, humanReached: outcome === 'Transferred live to Luis', live: true });
   },
 });
 

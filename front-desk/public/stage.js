@@ -1,6 +1,10 @@
 // Stage: one call at a time, readable from the back of the room. Follows the newest call from any
 // source (demo keys, the Muse connector, the real phone line) and lights up steps as real events arrive.
+// A build can slow the polling down with window.FIRSTHAND_POLL_MS / FIRSTHAND_TALLY_MS (the live
+// demo line does, to stay inside Cloudflare's free plan). Polling pauses while the tab is hidden.
 (() => {
+  const POLL_MS = window.FIRSTHAND_POLL_MS || 250;
+  const TALLY_MS = window.FIRSTHAND_TALLY_MS || 1500;
   const el = (id) => document.getElementById(id);
   const post = (url) => fetch(url, { method: 'POST' }).then((r) => r.json());
   const num = (id) => Number(String(id || '').replace(/\D/g, '')) || 0;
@@ -38,6 +42,16 @@
         ['connect', 'Connected to Luis', /picked up|Call ended/],
       ],
     },
+    // The live demo line: people hear a thank-you message and the call ends; no one's phone rings.
+    personMessage: {
+      verdict: 'Person', cls: 'v-person', kicker: 'Incoming call',
+      steps: [
+        ['answer', 'Answered, AI disclosed', /^Answered/],
+        ['recognize', 'It’s a person', /^Person on the line/],
+        ['message', 'Thank-you message', /thank-you message/],
+        ['end', 'Call ended · no one rung', /^Call ended/],
+      ],
+    },
     agent: {
       verdict: 'AI agent', cls: 'v-agent', kicker: 'Incoming booking',
       steps: [
@@ -65,7 +79,7 @@
     if (run.kind === 'booking') return 'agent';
     if (run.classification === 'booking_agent') return 'agent';
     if (run.classification === 'sales_agent') return 'sales';
-    if (run.classification === 'human') return 'person';
+    if (run.classification === 'human') return run.humanPath === 'message' ? 'personMessage' : 'person';
     return null;   // phone call not classified yet
   }
 
@@ -86,8 +100,9 @@
   }
 
   function whoLine(run, flow) {
-    if (flow === 'agent') return `${run.agentName || 'AI agent'} · kitchen sink leak`;
-    if (flow === 'sales') return 'GrowthLeads · selling SEO';
+    if (flow === 'agent') return `${run.agentName || 'AI agent'} · ${run.issue || 'kitchen sink leak'}`;
+    if (flow === 'sales') return run.source === 'phone' ? 'Sales call on the phone line' : 'GrowthLeads · selling SEO';
+    if (run.callerHidden) return 'Caller’s number hidden on this screen';
     return `From ${run.caller || '(617) 555-0142'}`;
   }
 
@@ -95,10 +110,10 @@
     const flow = flowFor(run);
     const stage = document.getElementById('stage');
     if (!flow) {
-      el('sKicker').textContent = `Incoming call · ${run.caller || ''}`;
-      el('sVerdict').textContent = 'Listening';
+      el('sKicker').textContent = run.callerHidden ? 'Incoming call' : `Incoming call · ${run.caller || ''}`;
+      el('sVerdict').textContent = run.done ? 'Call ended' : 'Listening';
       el('sVerdict').className = 'verdict v-listen';
-      el('sWho').textContent = 'Who’s calling?';
+      el('sWho').textContent = run.done ? 'The caller hung up before the line could tell who it was.' : 'Who’s calling?';
       renderTicker(run);
       return;
     }
@@ -106,13 +121,13 @@
     if (current.flow !== flow) {
       current.flow = flow;
       current.done = new Map();
-      stage.dataset.flow = flow;
+      stage.dataset.flow = flow === 'personMessage' ? 'person' : flow;   // same colors
       el('sKicker').textContent = spec.kicker;
       el('sVerdict').textContent = spec.verdict;
       el('sVerdict').className = `verdict ${spec.cls} reveal`;
       el('sWho').textContent = whoLine(run, flow);
       el('sTrack').innerHTML = spec.steps.map(([key, label]) => `<li data-k="${key}"><span class="dot"></span><span class="label">${label}</span><span class="time"></span></li>`).join('');
-      chime(flow === 'person' ? 'person' : flow === 'agent' ? 'agent' : 'blocked');
+      chime(flow.startsWith('person') ? 'person' : flow === 'agent' ? 'agent' : 'blocked');
     }
     el('sWho').textContent = whoLine(run, flow);
 
@@ -149,7 +164,7 @@
   function renderFinale(run, flow) {
     const f = el('sFinale');
     const allDone = current.done.size === FLOWS[flow].steps.length;
-    if (!allDone && !(run.done && flow !== 'person')) return;
+    if (!allDone && !(run.done && !flow.startsWith('person'))) return;
     if (current.finale) return;
     current.finale = true;
     document.getElementById('stage').classList.add('has-finale');
@@ -170,6 +185,9 @@
     } else if (flow === 'person') {
       f.innerHTML = `<div class="amount person">Connected</div><div class="fin-copy"><b>Luis is on the line</b><span>${run.source === 'simulated' ? 'Rehearsal' : 'Live call'} · no bot in between</span></div>`;
       chime('done');
+    } else if (flow === 'personMessage') {
+      f.innerHTML = `<div class="amount person">Thank you</div><div class="fin-copy"><b>Message played, call ended</b><span>${run.source === 'simulated' ? 'Rehearsal' : 'Live call'} · demo line, no one’s phone rang</span></div>`;
+      chime('done');
     } else {
       const last = run.events[run.events.length - 1];
       const reached = run.events.some((e) => /^Sales bot reached the owner/.test(e.label));
@@ -182,26 +200,30 @@
 
   // ---- follow the newest call --------------------------------------------------------
   async function tick() {
-    if (location.hash && location.hash !== '#stage') return;
+    if (document.hidden || (location.hash && location.hash !== '#stage')) return;
     try {
       const latest = await fetch('api/live').then((r) => r.json());
       const newest = Object.values(latest).sort((a, b) => num(b) - num(a))[0];
-      if (newest && (!current || num(newest) > num(current.id))) {
+      if (!newest) { if (current) resetStage(); return; }   // cleared by a reset
+      if (!current || num(newest) > num(current.id)) {
         current = { id: newest, flow: null, done: new Map(), finale: false };
         document.getElementById('stage').classList.remove('has-finale');
         el('sTrack').innerHTML = '';
         el('sFinale').hidden = true;
       }
-      if (current) {
+      if (current && !current.settled) {
         const run = await fetch(`api/run/${current.id}`).then((r) => (r.ok ? r.json() : null));
-        if (run) render(run);
-        else resetStage();   // the call was cleared by a reset
+        if (run) {
+          render(run);
+          // A finished call with its finale up won't change: stop asking for it.
+          if (run.done && current.finale && (run.kind !== 'phone' || run.ended || run.source === 'simulated')) current.settled = true;
+        } else resetStage();   // the call was cleared by a reset
       }
     } catch { /* server restarting; try again next tick */ }
   }
 
   async function tally() {
-    if (location.hash && location.hash !== '#stage') return;
+    if (document.hidden || (location.hash && location.hash !== '#stage')) return;
     try {
       const d = await fetch('api/dashboard').then((r) => r.json());
       const set = (id, v) => { const n = el(id); if (n.textContent !== String(v)) { n.textContent = v; n.classList.remove('bump'); void n.offsetWidth; n.classList.add('bump'); } };
@@ -227,7 +249,7 @@
   });
 
   resetStage();
-  setInterval(tick, 250);
-  setInterval(tally, 1500);
+  setInterval(tick, POLL_MS);
+  setInterval(tally, TALLY_MS);
   tally();
 })();
