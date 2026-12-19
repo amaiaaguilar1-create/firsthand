@@ -11,7 +11,9 @@
     "wallets": "node caller-agent/wallets.js",
     "phone": "node --env-file-if-exists=.env front-desk/vapi-setup.js",
     "build:pages": "node pages/build.mjs",
-    "preview:pages": "node pages/build.mjs && node pages/serve.mjs"
+    "preview:pages": "node pages/build.mjs && node pages/serve.mjs",
+    "live:setup": "node --env-file-if-exists=.env live/setup.mjs",
+    "live:dev": "node pages/build.mjs --live && npx --yes wrangler@4 dev --config live/wrangler.jsonc"
   },
   "engines": {
     "node": ">=20"

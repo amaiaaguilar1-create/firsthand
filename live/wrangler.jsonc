@@ -1,0 +1,13 @@
+// The live demo line on Cloudflare Workers (free plan). `npm run live:setup` deploys it.
+// Static files come from dist-live/ (built by `node pages/build.mjs --live`); everything under
+// /api, /mcp, /vapi and /.well-known goes to one Durable Object that holds the shared screen.
+{
+  "name": "firsthand-live",
+  "main": "worker.js",
+  "compatibility_date": "2026-06-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "assets": { "directory": "../dist-live", "binding": "ASSETS" },
+  "durable_objects": { "bindings": [{ "name": "FRONT_DESK", "class_name": "FrontDesk" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FrontDesk"] }]
+}
